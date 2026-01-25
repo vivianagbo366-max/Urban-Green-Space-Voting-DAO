@@ -9,6 +9,9 @@
 (define-constant ERR-PROPOSAL-EXISTS (err u107))
 (define-constant ERR-INVALID-DURATION (err u108))
 (define-constant ERR-INVALID-STAKE (err u109))
+(define-constant ERR-SELF-DELEGATION (err u110))
+(define-constant ERR-ALREADY-DELEGATED (err u111))
+(define-constant ERR-NO-DELEGATION (err u112))
 
 (define-data-var proposal-count uint u0)
 (define-data-var min-stake-amount uint u1000)
@@ -39,6 +42,16 @@
 )
 
 (define-map member-stakes
+  principal
+  uint
+)
+
+(define-map vote-delegations
+  principal
+  principal
+)
+
+(define-map delegated-power
   principal
   uint
 )
@@ -327,5 +340,56 @@
         })
       )
     ERR-NOT-FOUND
+  )
+)
+
+(define-public (delegate-vote (delegate principal))
+  (let (
+    (delegator-stake (default-to u0 (map-get? member-stakes tx-sender)))
+    (current-delegated (default-to u0 (map-get? delegated-power delegate)))
+  )
+    (asserts! (not (is-eq tx-sender delegate)) ERR-SELF-DELEGATION)
+    (asserts! (is-none (map-get? vote-delegations tx-sender)) ERR-ALREADY-DELEGATED)
+    (asserts! (> delegator-stake u0) ERR-INSUFFICIENT-STAKE)
+    
+    (map-set vote-delegations tx-sender delegate)
+    (map-set delegated-power delegate (+ current-delegated delegator-stake))
+    
+    (ok true)
+  )
+)
+
+(define-public (revoke-delegation)
+  (let (
+    (delegate (unwrap! (map-get? vote-delegations tx-sender) ERR-NO-DELEGATION))
+    (delegator-stake (default-to u0 (map-get? member-stakes tx-sender)))
+    (current-delegated (default-to u0 (map-get? delegated-power delegate)))
+  )
+    (map-delete vote-delegations tx-sender)
+    (map-set delegated-power delegate 
+      (if (>= current-delegated delegator-stake)
+        (- current-delegated delegator-stake)
+        u0
+      )
+    )
+    
+    (ok true)
+  )
+)
+
+(define-read-only (get-delegate (member principal))
+  (map-get? vote-delegations member)
+)
+
+(define-read-only (get-delegated-power (delegate principal))
+  (default-to u0 (map-get? delegated-power delegate))
+)
+
+(define-read-only (get-total-voting-power (member principal))
+  (let (
+    (own-stake (default-to u0 (map-get? member-stakes member)))
+    (received-power (default-to u0 (map-get? delegated-power member)))
+  )
+    (+ own-stake received-power)
   )
 )
